@@ -77,3 +77,45 @@ Risks and open points:
 - Hotkey letter: +0x14 flags / the hotkey text come from the string; `[unverified]`.
 - Multiplayer: the card is local UI, but the action changes nothing unless the mod runs, and the mod is inert in
   network games; the table must still be restored there so nothing points into the DLL.
+
+### 2a. A bottom-row "ability" button (the author's picture of it)
+
+Card layout: `pos` 0..8 fill the 3 x 3 card row by row; the bottom row is 6, 7, 8. Evidence: the ogre-mage card
+(`0x8C7950`) has eye of Kilrogg at 6 (icon 111, string 366), bloodlust 7 (112, 367), runes 8 (97, 360); the paladin
+(`0x8C7830`) holy vision 6, heal 7, exorcism 8; the mage (`0x8C7440`) fills 3..8 with its six spells. The flying
+machine (`0x8C8160`) and zeppelin (`0x8C81D8`) use only 0, 1, 3: **the whole bottom row (6, 7, 8) is free on both**.
+
+Reusing a spell record as it is does not work: spell buttons use condition `0x4E3980` (shown only when `0x9342EA ==
+1`, one unit selected [inferred], and the ALOW spell bit `a` is researched in `0x919250`) and action `0x4E2B20`, which
+compares the selected unit's mana (+0x26) with the spell's cost (`0x8C5EB8[b]`) and prints "not enough mana" for a
+flyer with 0 mana; a positional spell then enters targeting mode, and only the eye (`b == 0x30`, `0x4E2B71`) issues at
+once through `FUN_004f3680(0, 0, 0, order)`, the same call stop (`0x4D8A60`, order 2) and stand ground (`0x4D8B60`,
+order 0x0D) use for the whole selection. An order id no unit uses is not safe either: `FUN_004f3680` hands it to
+IssueOrder, which indexes the handler table `0x8C1498` and the per-order step table `0x8C13A0` by it, so an unused id
+runs whatever those slots hold. What can be reused from a spell record is its **icon id and string id** only.
+
+The workable shape, per flyer type, in a copy of the card kept in the DLL (the table pointer `0x8C5F48[0x28]` /
+`[0x29]` repointed, the shared zeppelin / eye records never touched):
+
+| record | pos | icon | cond (`int __cdecl(u8 a)`) | action (`void __cdecl(u8 b)`) | string |
+|---|---|---|---|---|---|
+| the 5 existing | 0, 1, 3 | as now | as now | as now | as now |
+| "scouting is off" | 6 | an existing icon, e.g. patrol 184 / 185 | mod: `return !scouts.enabled` | mod: `scouts.enabled = true`, mark the card for rebuild | existing id |
+| "scouting is on" | 6 | a different existing icon, e.g. eye of Kilrogg 111 | mod: `return scouts.enabled` | mod: `scouts.enabled = false`, rebuild | existing id |
+
+On / off is the game's own mechanism: several records share one `pos` and the card shows the first whose condition
+returns true, which is how stop shows one of three armor icons (`0x4E3450`: `a == armor level`, records `a = 0, 1, 2`
+at `pos 1`). The action runs in the mod, issues no order and touches no unit, so it is safe in any state; the scouts
+already obey the switch on their next pass. The card is rebuilt from the table by `0x4E832E..0x4E841E` (evaluates
+every condition); `0x934324 = 1` after a button action (`0x4E730C`) looks like the "rebuild the card" flag [inferred].
+
+Risks / unknowns:
+- Tooltip: the text comes from the string id; an existing id shows that spell's name ("Eye of Kilrogg"). A text of our
+  own ("Auto-scout: on") needs the string lookup found and hooked [not found yet; `0x58AB00` is a localisation lookup
+  by key string, not yet tied to the card's +0x12 id].
+- Icons: only ids the game already has (classic and HD atlases both); a new picture needs new art.
+- The Remastered (HD) card is built from the same table (`0x52CB2F..0x52CDE5`), but its click path was not traced: if
+  it does not call `+0xC` the way `0x4E7337` does, the button would show and do nothing there.
+- Hotkey letter for the button: comes with the string [unverified].
+- The mod's function pointers must never outlive the DLL (it is never unloaded while the game runs) and must be taken
+  out in a network game, with the card pointer put back.
