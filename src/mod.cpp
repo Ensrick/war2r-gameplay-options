@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "aijobs.h"
+#include "aicrowding.h"
 #include "aiwatch.h"
 #include "autocast.h"
 #include "config.h"
@@ -137,7 +138,8 @@ void __cdecl OnTick() {
     dodge::OnTick(w, elapsedMs);
     production::OnTick(w, elapsedMs);
     trees::OnTick(w, elapsedMs);
-    aiwatch::OnTick(w, elapsedMs);  // reads only: never drives the computer player
+    aiwatch::OnTick(w, elapsedMs);
+    aicrowding::OnTick(w, elapsedMs);  // gives orders to the computer's units: single player only, like everything here  // reads only: never drives the computer player
     autocast::AddPlayTime(elapsedMs);
     if (g_tick % static_cast<unsigned>(config::g.intervalTicks) == 0) {
         if (config::g.enabled) {

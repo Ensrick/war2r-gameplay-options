@@ -340,6 +340,7 @@ constexpr uint32_t kTfOilPlatform = 0x00000800;  // types 0x56 / 0x57; "oil left
 constexpr uint32_t kTfUndead = 0x00008000;
 constexpr uint32_t kTfCaster = 0x00020000;
 constexpr uint32_t kTfAttacker = 0x00080000;
+constexpr uint32_t kTfSea = 0x00000008;       // ships: the sea wave filter 0x4CBB20 and seaForce (0x4B52A1) test it
 constexpr uint32_t kTfFleshy = 0x08000000;
 
 // Caster unit types, as dispatched by the game's own caster AI (FUN_004ca4a0).

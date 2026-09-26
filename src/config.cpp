@@ -731,7 +731,7 @@ static void WarnUnknownKeys(const toml::table& root) {
         const char* section;
         const char* keys;
     } kKnown[] = {
-        {"general", " enabled toggle_key interval_ticks log_casts log_ai fix_ai_after_load fix_ai_placement "},
+        {"general", " enabled toggle_key interval_ticks log_casts log_ai fix_ai_after_load fix_ai_placement fix_ai_crowding "},
         {"autocast", " search_radius combat_radius own_units_only cast_while_attacking channel_mana_reserve area_min_enemies "
                      "area_building_value area_friendly_clearance fireball_min_enemies resume_orders lookahead_tiles "
                      "area_settle_percent area_reserve_value "},
@@ -814,6 +814,7 @@ static bool Load() {
     ReadBool(root, "general", "log_ai", c.logAi);
     ReadBool(root, "general", "fix_ai_after_load", c.fixAiAfterLoad);
     ReadBool(root, "general", "fix_ai_placement", c.fixAiPlacement);
+    ReadBool(root, "general", "fix_ai_crowding", c.fixAiCrowding);
     ReadInt(root, "autocast", "search_radius", 1, 15, c.searchRadius);
     ReadInt(root, "autocast", "combat_radius", 1, 15, c.combatRadius);
     ReadBool(root, "autocast", "own_units_only", c.ownUnitsOnly);

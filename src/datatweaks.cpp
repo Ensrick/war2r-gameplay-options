@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "aicrowding.h"
 #include "aiwatch.h"
 #include "config.h"
 #include "log.h"
@@ -196,6 +197,7 @@ void OnNewMapTablesLoaded() {
     resume::OnNewMap();
     trees::OnNewMap();
     aiwatch::OnNewMap();
+    aicrowding::OnNewMap();
     production::OnNewMap();  // the water / oil profile is counted again on the first pass of the new map
     const int statsSet = ApplyUnitStats();
     ScaleUnits();

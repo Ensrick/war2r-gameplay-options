@@ -1203,6 +1203,19 @@ mod turns down such a site and the computer's own search simply goes on to the n
 always keep a way out, and the lane between each hall and its nearest mine stays free. Only the computer's buildings,
 never yours, and never in a multiplayer game. With `log_ai = true` the log says which sites were turned down and why.
 
+### The computer's idle units step out of the way
+
+```toml
+[general]
+fix_ai_crowding = true    # the default
+```
+
+The computer leaves soldiers standing against its town hall and barracks and ships parked in front of its shipyard,
+where every new unit has to squeeze past them. With this setting on, a computer soldier or ship that has stood idle
+next to one of its own production buildings, or on the path between a town hall and its gold mine, for 5 seconds walks
+a few tiles away. It never touches units that are fighting, working or on their way somewhere, never workers, never
+yours, and changes nothing about when the computer attacks.
+
 ### The computer keeps cutting wood after you load a savegame
 
 ```toml
@@ -1275,6 +1288,7 @@ makes the log long.
 | general | log_ai | false | Write what each computer player's script is waiting for, once a minute (read-only diagnostic) |
 | general | fix_ai_after_load | true | Put the computer's worker counts right after a savegame load, so it keeps cutting wood (a bug in the game) |
 | general | fix_ai_placement | true | The computer never builds where it would close in its own barracks, halls, shipyards or gold mines, or block the path from a hall to its mine |
+| general | fix_ai_crowding | true | The computer's idle soldiers and ships step away from its own town halls, barracks and shipyards and the path to its gold mines |
 | autocast | search_radius | 8 | Tiles a caster searches for targets (Raise Dead always looks 15 tiles around, like the computer) |
 | autocast | combat_radius | 6 | A unit counts as fighting when an enemy is this close to it |
 | autocast | own_units_only | true | Friendly spells skip allies' units |

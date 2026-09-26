@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "../src/mod.h"
+#include "../src/aicrowding.h"
 #include "../src/aiplace.h"
 #include "../src/autocast.h"
 #include "../src/world.h"
@@ -1402,6 +1403,169 @@ static void FarmTests() {
     config::g.logCasts = savedLog;
     ResetWorld();
 }
+// [general] fix_ai_crowding (src/aicrowding.cpp): the computer's idle soldiers and ships step out of the way of its own
+// production buildings and the hall-mine lane after 5 s; nothing busy, no worker, no human unit is ever touched.
+static void AiCrowdingTests(const wchar_t* dir) {
+    constexpr uint8_t kShipyard = 0x48, kDestroyer = 0x1E, kMine = kTypeGoldMine;
+    struct Sz { uint16_t w, h; };
+    Sz* sizes = At<Sz>(kRvaUnitSizeByType);
+    uint32_t* tf = At<uint32_t>(kRvaTypeFlags);
+    const Sz savedSz[3] = {sizes[kHall], sizes[kShipyard], sizes[kMine]};
+    const uint32_t savedTf[7] = {tf[kHall], tf[kShipyard], tf[kMine], tf[kPeasant], tf[kGrunt], tf[kDestroyer], tf[kDragon]};
+    FarmSaved s = {*At<uint16_t*>(kRvaRegionMap), *At<uint16_t*>(kRvaSquareFlags), *At<uint8_t*>(kRvaExploredMap),
+                   *At<uint8_t*>(kRvaTileSeenBits), 0, 0, 0, 0, 0};
+    uint8_t* controller = At<uint8_t>(kRvaController);
+    const uint8_t savedController1 = controller[1];
+    const bool savedFix = config::g.fixAiCrowding, savedLogAi = config::g.logAi;
+    sizes[kHall] = {4, 4};
+    sizes[kShipyard] = {3, 3};
+    sizes[kMine] = {3, 3};
+    tf[kHall] = kTfBuilding | kTfTownHall;
+    tf[kShipyard] = kTfBuilding;
+    tf[kMine] = kTfBuilding;
+    tf[kPeasant] = kTfFleshy | kTfWorker;
+    tf[kGrunt] = kTfFleshy | kTfAttacker;
+    tf[kDestroyer] = kTfSea | kTfAttacker;
+    tf[kDragon] = kTfFlyer | kTfFleshy | kTfAttacker;
+    *At<uint16_t*>(kRvaRegionMap) = g_farmRegion;
+    *At<uint16_t*>(kRvaSquareFlags) = g_farmSq;
+    *At<uint16_t>(kRvaMapSize) = kMap;
+    controller[1] = 1;
+    config::g.fixAiCrowding = true;
+    config::g.logAi = true;
+
+    auto fill = [&](int x, int y, int w, int h, uint16_t bits) {
+        for (int ty = y; ty < y + h; ++ty)
+            for (int tx = x; tx < x + w; ++tx) g_farmSq[ty * kMap + tx] |= bits;
+    };
+    auto building = [&](uint8_t type, uint8_t owner, int x, int y) {
+        Unit* b = AddUnit(type, owner, x, y, 800, 0, 0);
+        Field<uint16_t>(b, kOffStateFlags) = kStateComplete;
+        fill(x, y, sizes[type].w, sizes[type].h, 0x800);
+        return b;
+    };
+    auto unit = [&](uint8_t type, uint8_t owner, int x, int y, uint8_t order) {
+        Unit* u = AddUnit(type, owner, x, y, 60, 0, order);
+        static uint32_t serial = 9500;
+        Field<uint32_t>(u, kOffSerial) = ++serial;
+        if (!(tf[type] & kTfFlyer)) g_farmSq[y * kMap + x] |= 0x100;
+        return u;
+    };
+    // Land everywhere (region 1) but water from x 36 on (region 2); a hall of player 1 at 20,20.
+    auto world = [&]() {
+        ResetWorld();
+        aicrowding::OnNewMap();
+        memset(g_farmSq, 0, sizeof g_farmSq);
+        for (int y = 0; y < kMap; ++y)
+            for (int x = 0; x < kMap; ++x) {
+                g_farmRegion[y * kMap + x] = x >= 36 ? 2 : 1;
+                if (x >= 36) g_farmSq[y * kMap + x] = kSqWater;
+            }
+        building(kHall, 1, kHallX, kHallY);
+    };
+    auto run = [&](unsigned ms) {
+        for (unsigned t = 0; t < ms; t += 500) {
+            World w;
+            if (BuildWorld(w)) aicrowding::OnTick(w, 500);
+        }
+    };
+    auto ox = [](Unit* u) { return static_cast<int>(Field<int16_t>(u, kOffOrderX)); };
+    auto oy = [](Unit* u) { return static_cast<int>(Field<int16_t>(u, kOffOrderY)); };
+    auto gapToHall = [&](int x, int y) {
+        const int gx = x < kHallX ? kHallX - x : (x > kHallX + 3 ? x - kHallX - 3 : 0);
+        const int gy = y < kHallY ? kHallY - y : (y > kHallY + 3 ? y - kHallY - 3 : 0);
+        return gx > gy ? gx : gy;
+    };
+
+    // An idle grunt against the hall: left alone for 4.5 s, then walked at least 3 tiles off to a free tile.
+    world();
+    Unit* grunt = unit(kGrunt, 1, 24, 21, kOrderStop);
+    run(4500);
+    CHECK(OrderOf(grunt) == kOrderStop, "an idle grunt must be left alone for 4.5 s (order %u)", OrderOf(grunt));
+    run(500);
+    CHECK(OrderOf(grunt) == kOrderMove && gapToHall(ox(grunt), oy(grunt)) >= 3 && !(g_farmSq[oy(grunt) * kMap + ox(grunt)] & 0x9CE),
+          "after 5 s the grunt must step 3+ tiles off the hall onto a free tile (order %u to %d,%d)", OrderOf(grunt), ox(grunt),
+          oy(grunt));
+    CHECK(LogContains(dir, "ai crowding: player 1 unit type 1 at 24,21"), "the move must be logged with log_ai");
+    // Moved once, it is left alone for 30 s even if it comes back.
+    Idle(grunt);
+    Field<uint8_t>(grunt, kOffOrder) = kOrderStop;
+    run(20000);
+    CHECK(OrderOf(grunt) == kOrderStop && aicrowding::MoveCount() == 1, "a moved grunt must rest 30 s (moves %u)", aicrowding::MoveCount());
+
+    // Busy, a worker, a flyer, a human's grunt: never touched.
+    world();
+    Unit* attacking = unit(kGrunt, 1, 24, 21, kOrderAttack);
+    Unit* peasant = unit(kPeasant, 1, 24, 22, kOrderStop);
+    Unit* dragon = unit(kDragon, 1, 19, 21, kOrderStop);
+    building(kHall, 0, 5, 5);  // the human's own hall: his grunt against it is his business
+    Unit* human = unit(kGrunt, 0, 9, 6, kOrderStop);
+    Unit* pending = unit(kGrunt, 1, 21, 24, kOrderStop);
+    Field<uint8_t>(pending, kOffNextOrder) = kOrderAttackArea;
+    run(10000);
+    CHECK(OrderOf(attacking) == kOrderAttack && OrderOf(peasant) == kOrderStop && OrderOf(dragon) == kOrderStop &&
+              OrderOf(human) == kOrderStop && OrderOf(pending) == kOrderAttackArea && aicrowding::MoveCount() == 0,
+          "attacking %u, worker %u, flyer %u, human %u, pending %u must be left alone", OrderOf(attacking), OrderOf(peasant),
+          OrderOf(dragon), OrderOf(human), OrderOf(pending));
+
+    // The lane: a gold mine above the hall; a grunt idle between them (not next to the hall) is moved off the lane.
+    world();
+    building(kMine, kNeutralPlayer, 20, 10);
+    grunt = unit(kGrunt, 1, 21, 16, kOrderStop);
+    run(5000);
+    {
+        // Off the band 1.5 tiles either side of the line from the hall's centre (22,22) to the mine's (21.5,11.5).
+        const double px = ox(grunt) + 0.5, py = oy(grunt) + 0.5, ax = 22, ay = 22, bx = 21.5, by = 11.5;
+        const double dx = bx - ax, dy = by - ay, t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy);
+        const double cx = ax + (t < 0 ? 0 : t > 1 ? 1 : t) * dx - px, cy = ay + (t < 0 ? 0 : t > 1 ? 1 : t) * dy - py;
+        CHECK(OrderOf(grunt) == kOrderMove && cx * cx + cy * cy > 1.5 * 1.5 && gapToHall(ox(grunt), oy(grunt)) >= 3,
+              "a grunt in the hall-mine lane must step off it (order %u to %d,%d)", OrderOf(grunt), ox(grunt), oy(grunt));
+    }
+
+    // A ship against its shipyard: moved to water, 3+ tiles from the shipyard.
+    world();
+    // Land again from x 45 on, and one region for everything: only the water test keeps the ship off that land.
+    for (int y = 0; y < kMap; ++y)
+        for (int x = 0; x < kMap; ++x) {
+            g_farmRegion[y * kMap + x] = 1;
+            if (x >= 45) g_farmSq[y * kMap + x] = 0;
+        }
+    building(kShipyard, 1, 40, 20);
+    Unit* ship = unit(kDestroyer, 1, 43, 21, kOrderStop);
+    run(5000);
+    {
+        const int sx = ox(ship), sy = oy(ship);
+        const int gx = sx < 40 ? 40 - sx : (sx > 42 ? sx - 42 : 0), gy = sy < 20 ? 20 - sy : (sy > 22 ? sy - 22 : 0);
+        CHECK(OrderOf(ship) == kOrderMove && (gx > gy ? gx : gy) >= 3 && (g_farmSq[sy * kMap + sx] & kSqWater),
+              "a destroyer against its shipyard must move to water 3+ tiles off (order %u to %d,%d)", OrderOf(ship), sx, sy);
+    }
+
+    // Switched off: nothing.
+    world();
+    config::g.fixAiCrowding = false;
+    grunt = unit(kGrunt, 1, 24, 21, kOrderStop);
+    run(10000);
+    CHECK(OrderOf(grunt) == kOrderStop, "fix_ai_crowding = false must move nothing (order %u)", OrderOf(grunt));
+
+    config::g.fixAiCrowding = savedFix;
+    config::g.logAi = savedLogAi;
+    controller[1] = savedController1;
+    sizes[kHall] = savedSz[0];
+    sizes[kShipyard] = savedSz[1];
+    sizes[kMine] = savedSz[2];
+    tf[kHall] = savedTf[0];
+    tf[kShipyard] = savedTf[1];
+    tf[kMine] = savedTf[2];
+    tf[kPeasant] = savedTf[3];
+    tf[kGrunt] = savedTf[4];
+    tf[kDestroyer] = savedTf[5];
+    tf[kDragon] = savedTf[6];
+    *At<uint16_t*>(kRvaRegionMap) = s.region;
+    *At<uint16_t*>(kRvaSquareFlags) = s.sq;
+    aicrowding::OnNewMap();
+    ResetWorld();
+}
+
 
 // [general] fix_ai_placement (src/aiplace.cpp): the computer's own site search FUN_004dbc30, run on the mapped exe with
 // the hook installed, must not close in a production building or stand in the hall's lane to its gold mine.
@@ -7701,6 +7865,7 @@ int wmain(int argc, wchar_t** argv) {
     AiJobsTests();
     FarmTests();
     AiPlacementTests(dir);
+    AiCrowdingTests(dir);
     SpellNumberTests(dir, ini);
     UpgradeTests(dir, ini);
     DamageTypeTests(dir, ini);

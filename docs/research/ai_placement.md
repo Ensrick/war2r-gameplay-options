@@ -64,6 +64,28 @@ Selftest `AiPlacementTests`: the real search on the mapped exe puts the computer
 the new site leaves the way out free; a barracks already walled in does not move the site; a human's search is never
 touched; a gold mine beyond the site moves it out of the lane. `log_ai` writes the first 200 refusals.
 
+## 4. Idle units in the way (`[general] fix_ai_crowding`, `src/aicrowding.cpp`)
+
+The author: "they leave ships hanging out in front of their shipyard and units blocking their town hall". Idle
+units are what the new ones have to walk around, and the unit placement of section 2 puts a new unit on the nearest
+FREE tile: a ring of idle soldiers pushes it further out, or into a pocket.
+
+Can moving them break the computer's attacks? No, from the code:
+- The waits (`WAITFOR landForce / seaForce / airForce`, `ai_stall.md` section 2) read counters that `FUN_004B5220`
+  keeps per complete unit, by type flags only: where the unit stands never enters them.
+- A wave is sent by `FUN_004CC120` walking the player's unit list with type-only filters (`0x4CBAE0` land: `f & 0x1F`,
+  bit 0x80000 attacker, none of `0x600030A`; `0x4CBB20` sea; `0x4CBB60` air) and handing out attack orders: there is
+  no gather point and no "force member" mark; the units walk to the target from wherever they stand.
+So an idle computer soldier can be moved a few tiles without the AI noticing. Busy units are never touched.
+
+Rule, every 500 ms of play, computer players (controller 1) only, single player only: a soldier or ship (type flag
+0x80000 attacker, no worker 0x100, no flyer 0x2, no building) on order stop or stand with nothing in the next-order
+slot, standing next to one of its owner's production buildings (a ship: next to a shipyard) or within 1.5 tiles of
+the line between a hall's centre and its nearest gold mine's (12 tiles), for 5 s, is sent (`game::IssueOrder`, move)
+to the nearest free tile of its layer (land: none of the movement mask `0x09CE`; ship: water without a unit or a
+building) in its own region, 3+ tiles from every production building of its owner and off every lane, within 10
+tiles; then it is left alone for 30 s. Workers are the job manager's (`aijobs.cpp`) and are never moved.
+
 ## [unverified]
 
 - Whether the computer's worker then tries the next building on its list or waits when no site is found at all (the
