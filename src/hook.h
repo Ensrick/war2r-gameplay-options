@@ -13,5 +13,7 @@ bool AiPaladinSitesMatch(uintptr_t exeBase);
 // One of them: 0 heal, 1 exorcism while invisible, 2 exorcism. The selftest uses this to prove that Install patched
 // every one of the three, not just the first.
 bool AiPaladinSiteMatches(uintptr_t exeBase, int which);
+// True when the computer's per-tile site test (0x4DBAB5 -> FUN_004b4a50) still looks as expected; Install hooks it then.
+bool AiSiteTestMatches(uintptr_t exeBase);
 
 }  // namespace hook

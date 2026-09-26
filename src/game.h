@@ -42,6 +42,12 @@ constexpr uint32_t kRvaStopHandler = 0xD8580;        // order 2 entry of 0x8C149
 constexpr uint32_t kRvaAiFindBuildSite = 0xDBC30;  // int __cdecl (Unit* worker, int16 out[2], uint32 type): the computer's site
                                                    // search (0x4DAF99), via table 0x8C5BA0: farms FUN_004db6d0 = rings of step 2
                                                    // around the worker's nearest own hall in its region (FUN_004dbce0)
+// The computer's ring walk FUN_004db970 (called by FUN_004dbce0, the ring search behind FUN_004dbc30) tests every
+// candidate tile with FUN_004b4a50(worker, x, y, type) at this call and takes the first that returns 0; nonzero sends
+// it on to the next tile (0x4DBABD test ax, ax / jne 0x4DBB53). The only other callers of FUN_004b4a50 are the
+// player's placement test FUN_004dc210 (0x4DC267, 0x4DC2A6). docs/research/ai_placement.md
+constexpr uint32_t kRvaAiSiteTileTestSite = 0xDBAB5;
+constexpr uint32_t kRvaSiteTileTest = 0xB4A50;
 constexpr uint32_t kRvaCanPlaceBuilding = 0xDC210;  // uint16 __cdecl (Unit* worker, uint32 x | y << 16, uint32 type): 0 = the
                                                     // site is free; the player's build click (FUN_004dc2c0) and the build
                                                     // action (0x4BDDC0) both test it

@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <cstring>
 
+#include "aiplace.h"
 #include "autocast.h"
 #include "config.h"
 #include "datatweaks.h"
@@ -15,6 +16,7 @@ static void* g_origFinalizeTables = nullptr;
 static void* g_origAiExorcismRandom = nullptr;
 static void* g_origAiHeal = nullptr;
 static void* g_origAiExorcismScan = nullptr;
+static void* g_origSiteTileTest = nullptr;
 
 // "mod" is an operator in MSVC inline assembly, so the stubs cannot name mod::OnTick directly.
 static void __cdecl TickThunk() { mod::OnTick(); }
@@ -154,6 +156,14 @@ deny:
     }
 }
 
+// The computer's per-tile site test, routed through [general] fix_ai_placement (src/aiplace.cpp). The ring walker
+// pushes four dwords and reads ax, so a plain cdecl function with the same arguments stands in for FUN_004b4a50.
+static uint16_t __cdecl SiteTileTestHook(game::Unit* worker, int x, int y, int type) {
+    using Fn = uint16_t(__cdecl*)(game::Unit*, int, int, int);
+    const uint16_t orig = reinterpret_cast<Fn>(g_origSiteTileTest)(worker, x, y, type);
+    return aiplace::Filter(orig, worker, x, y, type);
+}
+
 // True when the five bytes at siteRva are still `call calleeRva`.
 static bool CallSiteMatches(uintptr_t base, uint32_t siteRva, uint32_t calleeRva) {
     const auto* site = reinterpret_cast<const uint8_t*>(base + siteRva);
@@ -212,7 +222,20 @@ bool Install(uintptr_t base) {
     } else {
         logx::Write("the computer's paladin AI does not look like the supported build: [heal] cooldown_for_computer is ignored");
     }
+    // Optional: the computer's site test. Checked with the bytes after the call too (add esp, 0x10 / test ax, ax /
+    // jne), so a patched walker that reads the result differently is never hooked.
+    if (AiSiteTestMatches(base))
+        RedirectCall(base, game::kRvaAiSiteTileTestSite, game::kRvaSiteTileTest, reinterpret_cast<void*>(&SiteTileTestHook),
+                     &g_origSiteTileTest, "AI site test");
+    else
+        logx::Write("the computer's build-site search does not look like the supported build: fix_ai_placement is ignored");
     return true;
+}
+
+bool AiSiteTestMatches(uintptr_t base) {
+    static const uint8_t kAfter[] = {0x83, 0xC4, 0x10, 0x66, 0x85, 0xC0, 0x0F, 0x85};
+    return CallSiteMatches(base, game::kRvaAiSiteTileTestSite, game::kRvaSiteTileTest) &&
+           memcmp(reinterpret_cast<const uint8_t*>(base + game::kRvaAiSiteTileTestSite + 5), kAfter, sizeof(kAfter)) == 0;
 }
 
 bool AiPaladinSiteMatches(uintptr_t base, int which) {

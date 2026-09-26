@@ -1189,6 +1189,20 @@ Every cast is then written to `x86\gameplay_options.log` with the caster, the ta
 knight that could not raise the dead also says why ("not researched", "mana below the cost", "no corpse within 15
 tiles", "all corpses ... are claimed", "switched off"), at most once every 30 seconds of play per death knight.
 
+### The computer does not build itself into a corner
+
+```toml
+[general]
+fix_ai_placement = true    # the default
+```
+
+The computer picks building sites from rings around its town hall and takes the first free one. That can close in
+one of its own barracks, halls or shipyards, or a gold mine, so tightly that the units it trains appear in a pocket
+they cannot leave, or put a building right in the path between its hall and its gold mine. With this setting on, the
+mod turns down such a site and the computer's own search simply goes on to the next one: the computer's buildings
+always keep a way out, and the lane between each hall and its nearest mine stays free. Only the computer's buildings,
+never yours, and never in a multiplayer game. With `log_ai = true` the log says which sites were turned down and why.
+
 ### The computer keeps cutting wood after you load a savegame
 
 ```toml
@@ -1260,6 +1274,7 @@ makes the log long.
 | priority | paladin, mage, ogre_mage, death_knight | today's order | The order each caster tries its spells in, by `[spells]` name |
 | general | log_ai | false | Write what each computer player's script is waiting for, once a minute (read-only diagnostic) |
 | general | fix_ai_after_load | true | Put the computer's worker counts right after a savegame load, so it keeps cutting wood (a bug in the game) |
+| general | fix_ai_placement | true | The computer never builds where it would close in its own barracks, halls, shipyards or gold mines, or block the path from a hall to its mine |
 | autocast | search_radius | 8 | Tiles a caster searches for targets (Raise Dead always looks 15 tiles around, like the computer) |
 | autocast | combat_radius | 6 | A unit counts as fighting when an enemy is this close to it |
 | autocast | own_units_only | true | Friendly spells skip allies' units |

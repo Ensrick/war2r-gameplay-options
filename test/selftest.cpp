@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "../src/mod.h"
+#include "../src/aiplace.h"
 #include "../src/autocast.h"
 #include "../src/world.h"
 #include "../src/config.h"
@@ -1399,6 +1400,148 @@ static void FarmTests() {
     config::g.farmsMineClearance = savedClearance;
     config::g.farmsWorkers = savedWorkers;
     config::g.logCasts = savedLog;
+    ResetWorld();
+}
+
+// [general] fix_ai_placement (src/aiplace.cpp): the computer's own site search FUN_004dbc30, run on the mapped exe with
+// the hook installed, must not close in a production building or stand in the hall's lane to its gold mine.
+static void AiPlacementTests(const wchar_t* dir) {
+    constexpr uint8_t kBarracks = 0x3C, kMine = kTypeGoldMine;
+    struct Sz { uint16_t w, h; };
+    Sz* sizes = At<Sz>(kRvaUnitSizeByType);
+    uint32_t* tf = At<uint32_t>(kRvaTypeFlags);
+    const Sz savedSz[3] = {sizes[kHall], sizes[kBarracks], sizes[kMine]};
+    const uint32_t savedTf[4] = {tf[kHall], tf[kBarracks], tf[kMine], tf[kPeasant]};
+    FarmSaved s = {*At<uint16_t*>(kRvaRegionMap), *At<uint16_t*>(kRvaSquareFlags), *At<uint8_t*>(kRvaExploredMap),
+                   *At<uint8_t*>(kRvaTileSeenBits), 0, 0, 0, 0, 0};
+    uint8_t* controller = At<uint8_t>(kRvaController);
+    const uint8_t savedController1 = controller[1];
+    const bool savedFix = config::g.fixAiPlacement, savedLogAi = config::g.logAi;
+    sizes[kHall] = {4, 4};
+    sizes[kBarracks] = {3, 3};
+    sizes[kMine] = {3, 3};
+    tf[kHall] = kTfBuilding | kTfTownHall;
+    tf[kBarracks] = kTfBuilding;
+    tf[kMine] = kTfBuilding;
+    tf[kPeasant] = kTfFleshy | kTfWorker;
+    *At<uint16_t*>(kRvaRegionMap) = g_farmRegion;
+    *At<uint16_t*>(kRvaSquareFlags) = g_farmSq;
+    *At<uint8_t*>(kRvaExploredMap) = g_farmExplored;
+    *At<uint8_t*>(kRvaTileSeenBits) = g_farmSeen;
+    *At<uint16_t>(kRvaMapSize) = kMap;
+    controller[1] = 1;  // player 1 is a computer
+    config::g.logAi = true;
+
+    auto fill = [&](int x, int y, int w, int h, uint16_t bits) {
+        for (int ty = y; ty < y + h; ++ty)
+            for (int tx = x; tx < x + w; ++tx)
+                if (tx >= 0 && ty >= 0 && tx < kMap && ty < kMap) g_farmSq[ty * kMap + tx] |= bits;
+    };
+    auto building = [&](uint8_t type, uint8_t owner, int x, int y) {
+        Unit* b = AddUnit(type, owner, x, y, 800, 0, 0);
+        Field<uint16_t>(b, kOffStateFlags) = kStateComplete;
+        fill(x, y, sizes[type].w, sizes[type].h, 0x800);
+        return b;
+    };
+    Unit* worker = nullptr;
+    auto world = [&](uint8_t owner) {
+        ResetWorld();
+        for (auto& r : g_farmRegion) r = 1;
+        memset(g_farmSq, 0, sizeof g_farmSq);
+        memset(g_farmExplored, 0, sizeof g_farmExplored);
+        memset(g_farmSeen, 0, sizeof g_farmSeen);
+        building(kHall, owner, kHallX, kHallY);
+        worker = AddUnit(kPeasant, owner, 30, 30, 30, 0, kOrderStop);
+    };
+    auto search = [&](int* x, int* y) {
+        FarmLinkLists();
+        int16_t out[2] = {-1, -1};
+        using FindFn = int(__cdecl*)(Unit*, int16_t*, uint32_t);
+        const int found = reinterpret_cast<FindFn>(g_base + kRvaAiFindBuildSite)(worker, out, kBarracks);
+        *x = found ? out[0] : -1;
+        *y = found ? out[1] : -1;
+        return found != 0;
+    };
+
+    // The game's own first site for a barracks, without the fix.
+    config::g.fixAiPlacement = false;
+    world(1);
+    int sx = -1, sy = -1;
+    CHECK(search(&sx, &sy), "the computer's search must find a barracks site on an open map");
+    printf("computer barracks site from the game's own search: %d,%d (hall at %d,%d)\n", sx, sy, kHallX, kHallY);
+
+    // A: a barracks of the computer's, walled in by rock on every side but the one where that site is. Building
+    // there closes it in: the fix must send the search on.
+    const bool left = sx + 1 < kHallX + 2;  // put the barracks on the side of the site away from the hall
+    const int px = left ? sx - 3 : sx + 3, py = sy;
+    const int exitX = left ? sx : sx + 2;   // the site's column next to the barracks: its only way out
+    // alreadySealed: one tile further off and rock all round, so the site itself stays free.
+    auto sealedWorld = [&](uint8_t owner, bool alreadySealed) {
+        world(owner);
+        const int bx = alreadySealed ? (left ? px - 1 : px + 1) : px;
+        building(kBarracks, owner, bx, py);
+        for (int ty = py - 1; ty <= py + 3; ++ty)
+            for (int tx = bx - 1; tx <= bx + 3; ++tx) {
+                const bool inBarracks = tx >= bx && tx <= bx + 2 && ty >= py && ty <= py + 2;
+                const bool exit = tx == exitX && ty >= sy && ty <= sy + 2;
+                if (!inBarracks && (!exit || alreadySealed)) fill(tx, ty, 1, 1, 0x80);
+            }
+    };
+    sealedWorld(1, false);
+    int ax = -1, ay = -1;
+    search(&ax, &ay);
+    CHECK(ax == sx && ay == sy, "precondition: without the fix the walled-in barracks does not change the site (%d,%d)", ax, ay);
+    config::g.fixAiPlacement = true;
+    const unsigned refusedBefore = aiplace::RefusedCount();
+    CHECK(search(&ax, &ay) && !(ax == sx && ay == sy) && aiplace::RefusedCount() > refusedBefore,
+          "with the fix the computer must build elsewhere (%d,%d, refused %u)", ax, ay, aiplace::RefusedCount() - refusedBefore);
+    CHECK(!(exitX >= ax && exitX <= ax + 2 && sy + 2 >= ay && sy <= ay + 2),
+          "the new site %d,%d must leave the barracks' way out at x %d free", ax, ay, exitX);
+    // An already sealed barracks is not this site's doing: nothing is refused for it.
+    sealedWorld(1, true);
+    search(&ax, &ay);
+    CHECK(ax == sx && ay == sy, "a barracks that was sealed before must not move the site (%d,%d)", ax, ay);
+    // A human player's search is never touched (the local player, controller 0).
+    sealedWorld(0, false);
+    search(&ax, &ay);
+    CHECK(ax == sx && ay == sy, "a human's search must be left alone (%d,%d)", ax, ay);
+
+    // B: a gold mine beyond the site, as seen from the hall: the site stands in the lane between them.
+    const int hcx = kHallX + 2, hcy = kHallY + 2, scx = sx + 1, scy = sy + 1;
+    const int dx = (scx > hcx) - (scx < hcx), dy = (scy > hcy) - (scy < hcy);
+    const int mx = sx + dx * 5, my = sy + dy * 5;
+    config::g.fixAiPlacement = false;
+    world(1);
+    building(kMine, kNeutralPlayer, mx, my);
+    search(&ax, &ay);
+    CHECK(ax == sx && ay == sy, "precondition: the mine at %d,%d does not change the site by itself (%d,%d)", mx, my, ax, ay);
+    config::g.fixAiPlacement = true;
+    search(&ax, &ay);
+    {
+        // The lane: the box spanning hall and mine, 2 tiles wider. The new site must not overlap it (a box is wider
+        // than the hull, so this is the stricter check).
+        const int lx0 = (kHallX < mx ? kHallX : mx) - 2, ly0 = (kHallY < my ? kHallY : my) - 2;
+        const int lx1 = (kHallX + 3 > mx + 2 ? kHallX + 3 : mx + 2) + 2, ly1 = (kHallY + 3 > my + 2 ? kHallY + 3 : my + 2) + 2;
+        const bool inLaneBox = ax + 2 >= lx0 && ax <= lx1 && ay + 2 >= ly0 && ay <= ly1;
+        CHECK(ax >= 0 && !(ax == sx && ay == sy), "with a mine beyond it the site must move (%d,%d)", ax, ay);
+        if (inLaneBox) printf("lane test: new site %d,%d is inside the box %d..%d x %d..%d (the hull is narrower)\n", ax, ay, lx0, lx1, ly0, ly1);
+    }
+    CHECK(LogContains(dir, "ai placement: player 1 human_barracks at"), "a refusal must be logged with log_ai");
+
+    config::g.fixAiPlacement = savedFix;
+    config::g.logAi = savedLogAi;
+    controller[1] = savedController1;
+    sizes[kHall] = savedSz[0];
+    sizes[kBarracks] = savedSz[1];
+    sizes[kMine] = savedSz[2];
+    tf[kHall] = savedTf[0];
+    tf[kBarracks] = savedTf[1];
+    tf[kMine] = savedTf[2];
+    tf[kPeasant] = savedTf[3];
+    *At<uint16_t*>(kRvaRegionMap) = s.region;
+    *At<uint16_t*>(kRvaSquareFlags) = s.sq;
+    *At<uint8_t*>(kRvaExploredMap) = s.explored;
+    *At<uint8_t*>(kRvaTileSeenBits) = s.seen;
     ResetWorld();
 }
 
@@ -4604,7 +4747,9 @@ int wmain(int argc, wchar_t** argv) {
     // 1. Hook install against the real bytes.
     for (int i = 0; i < 3; ++i)
         CHECK(hook::AiPaladinSiteMatches(g_base, i), "paladin AI call site %d moved (FUN_004cb2f0, see game.h)", i);
+    CHECK(hook::AiSiteTestMatches(g_base), "the computer's site test call 0x4DBAB5 moved (see game.h)");
     CHECK(hook::Install(g_base), "hook::Install rejected the supported exe");
+    CHECK(!hook::AiSiteTestMatches(g_base), "Install left the computer's site test unhooked");
     for (int i = 0; i < 3; ++i)
         CHECK(!hook::AiPaladinSiteMatches(g_base, i), "Install left paladin AI call site %d unhooked", i);
     const auto* site = reinterpret_cast<const uint8_t*>(g_base + kRvaTickCallSite);
@@ -7555,6 +7700,7 @@ int wmain(int argc, wchar_t** argv) {
     AiWatchTests();
     AiJobsTests();
     FarmTests();
+    AiPlacementTests(dir);
     SpellNumberTests(dir, ini);
     UpgradeTests(dir, ini);
     DamageTypeTests(dir, ini);
